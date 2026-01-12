@@ -1,0 +1,87 @@
+version: '3.8'
+
+services:
+  # PostgreSQL数据库
+  postgres:
+    image: postgres:15-alpine
+    container_name: dbaas-postgres
+    environment:
+      POSTGRES_USER: dbaas
+      POSTGRES_PASSWORD: dbaas123
+      POSTGRES_DB: dbaas
+      TZ: Asia/Shanghai
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - dbaas-network
+    restart: unless-stopped
+
+  # Redis缓存
+  redis:
+    image: redis:7-alpine
+    container_name: dbaas-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - dbaas-network
+    restart: unless-stopped
+
+  # Go后端服务
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dbaas-backend
+    environment:
+      SERVER_PORT: 8080
+      GIN_MODE: release
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: dbaas
+      DB_PASSWORD: dbaas123
+      DB_NAME: dbaas
+      DB_SSLMODE: disable
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: mysql-dbaas-secret-key-production
+      HOST_IP: ${HOST_IP:-127.0.0.1}
+      TZ: Asia/Shanghai
+    ports:
+      - "8080:8080"
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - dbaas-network
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock # Docker socket for managing MySQL containers
+      - mysql_backups:/var/backups/mysql # 备份文件持久化存储
+      - /proc:/host/proc:ro # 挂载宿主机 /proc 用于读取系统资源
+    restart: unless-stopped
+
+  # 前端服务
+  frontend:
+    build:
+      context: ./dbpaas
+      dockerfile: Dockerfile
+    container_name: dbaas-frontend
+    ports:
+      - "80:80"
+    # volumes:
+    #   - ./nginx.conf:/etc/nginx/conf.d/default.conf
+    depends_on:
+      - backend
+    networks:
+      - dbaas-network
+    restart: unless-stopped
+
+networks:
+  dbaas-network:
+    name: dbaas-network
+    driver: bridge
+
+volumes:
+  postgres_data:
+  mysql_backups: # 备份文件持久化存储volume
